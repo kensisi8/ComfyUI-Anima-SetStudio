@@ -106,6 +106,8 @@ export class AnimaSetStudioModal {
     constructor() {
         this.isOpen = false;
         this.activeTab = "collection"; // "collection" | "sets"
+        this._renderedTab = null;
+        this._setsTabCtx = null;
         this.sets = [];
         this.state = null;
         this.options = {};
@@ -202,6 +204,8 @@ export class AnimaSetStudioModal {
     }
 
     renderLoading() {
+        this._setsTabCtx = null;
+        this._renderedTab = null;
         this.overlay.innerHTML = `
             <div class="ass-window">
                 <div class="ass-header">
@@ -246,6 +250,29 @@ export class AnimaSetStudioModal {
         if (!this.overlay || !this.state) return;
         const hasAnimaTools = Boolean(this.options?.has_anima_tools);
 
+        // Preserve scroll positions when re-rendering the same tab
+        // (e.g. selecting/saving/deleting a set in Set Management).
+        const scrollSelectors = [
+            ".ass-pane-setlist",
+            ".ass-pane-editor",
+            ".ass-sets-layout",
+            ".ass-saved-sets-list",
+            ".ass-pane-common",
+            ".ass-pane-sets",
+            ".ass-collection-layout",
+        ];
+        const savedScroll = new Map();
+        if (this._renderedTab === this.activeTab) {
+            for (const sel of scrollSelectors) {
+                const el = this.overlay.querySelector(sel);
+                if (el && (el.scrollTop > 0 || el.scrollLeft > 0)) {
+                    savedScroll.set(sel, { top: el.scrollTop, left: el.scrollLeft });
+                }
+            }
+        }
+        this._renderedTab = this.activeTab;
+        this._setsTabCtx = null;
+
         this.overlay.innerHTML = `
             <div class="ass-window">
                 <header class="ass-header">
@@ -283,6 +310,20 @@ export class AnimaSetStudioModal {
             this.renderCollectionTab(mainEl, footerEl);
         } else {
             this.renderSetsTab(mainEl, footerEl);
+        }
+
+        if (savedScroll.size > 0) {
+            const restoreAll = () => {
+                for (const [sel, pos] of savedScroll.entries()) {
+                    const el = this.overlay?.querySelector(sel);
+                    if (el) {
+                        el.scrollTop = pos.top;
+                        el.scrollLeft = pos.left;
+                    }
+                }
+            };
+            restoreAll();
+            requestAnimationFrame(restoreAll);
         }
     }
 
@@ -712,6 +753,7 @@ export class AnimaSetStudioModal {
         const moveItem = (fromIdx, toIdx, { followScroll = false } = {}) => {
             if (fromIdx === toIdx || fromIdx < 0 || fromIdx >= draftOrder.length) return;
             const boundedTo = Math.max(0, Math.min(draftOrder.length - 1, toIdx));
+            const prevScrollTop = listEl.scrollTop;
             const beforeRow = followScroll ? listEl.children[fromIdx] || null : null;
             const beforeTop = beforeRow ? beforeRow.getBoundingClientRect().top : null;
             const [moved] = draftOrder.splice(fromIdx, 1);
@@ -722,14 +764,17 @@ export class AnimaSetStudioModal {
                 if (afterRow) {
                     if (beforeTop !== null) {
                         const afterTop = afterRow.getBoundingClientRect().top;
-                        listEl.scrollTop += Math.round(afterTop - beforeTop);
+                        listEl.scrollTop = prevScrollTop + Math.round(afterTop - beforeTop);
                     }
                     afterRow.scrollIntoView({ block: "nearest" });
                 }
+            } else {
+                listEl.scrollTop = prevScrollTop;
             }
         };
 
         const renderList = () => {
+            const prevScrollTop = listEl.scrollTop;
             listEl.innerHTML = "";
             draftOrder.forEach((item, idx) => {
                 const thumbUrl = getSetThumbnailUrl(item.thumbnail);
@@ -737,6 +782,14 @@ export class AnimaSetStudioModal {
                 const count = Number(item.images_count) > 0 ? Number(item.images_count) : defaultCount;
                 const loraCount = (item.loras || []).filter((l) => l.enabled !== false).length;
                 const ratioBadge = formatSetResolutionBadge(baseRes, item.aspect_ratio, defRatio);
+                const disabledCommonList = (Array.isArray(item.disabled_common_categories) ? item.disabled_common_categories : [])
+                    .map((c) => String(c || "").trim())
+                    .filter(Boolean);
+                const disabledCommonBadge = formatDisabledCommonSummary(disabledCommonList);
+                const disabledCommonTitle = disabledCommonList.length
+                    ? `このセットで無効にする共通カテゴリ: ${disabledCommonList.join(", ")}`
+                    : "";
+                const setName = item.name || "無題セット";
 
                 const row = document.createElement("div");
                 row.className = `ass-reorder-item ${enabled ? "" : "is-muted"}`;
@@ -750,13 +803,14 @@ export class AnimaSetStudioModal {
                     </div>
                     <div class="ass-reorder-info">
                         <div class="ass-reorder-name">
-                            <strong>${escapeHtml(item.name || "無題セット")}</strong>
+                            <strong title="${escapeHtml(setName)}">${escapeHtml(setName)}</strong>
                             ${enabled ? "" : '<span class="ass-badge-common-off">OFF</span>'}
                         </div>
                         <div class="ass-reorder-meta">
                             <span class="ass-badge-ratio">${escapeHtml(ratioBadge)}</span>
                             <span class="ass-badge-soft">LoRA ${loraCount}</span>
                             <span class="ass-badge-soft">${count}枚</span>
+                            ${disabledCommonBadge ? `<span class="ass-badge-common-off" title="${escapeHtml(disabledCommonTitle)}">${escapeHtml(disabledCommonBadge)}</span>` : ""}
                         </div>
                     </div>
                     <div class="ass-reorder-btns">
@@ -822,6 +876,7 @@ export class AnimaSetStudioModal {
 
                 listEl.appendChild(row);
             });
+            listEl.scrollTop = prevScrollTop;
         };
 
         overlay.querySelector("[data-reverse]").onclick = () => {
@@ -912,6 +967,14 @@ export class AnimaSetStudioModal {
                 const loraCount = (setItem.loras || []).filter((l) => l.enabled !== false).length;
 
                 const thumbUrl = getSetThumbnailUrl(setItem.thumbnail);
+                const disabledCommonList = (Array.isArray(setItem.disabled_common_categories) ? setItem.disabled_common_categories : [])
+                    .map((c) => String(c || "").trim())
+                    .filter(Boolean);
+                const disabledCommonBadge = formatDisabledCommonSummary(disabledCommonList);
+                const disabledCommonTitle = disabledCommonList.length
+                    ? `このセットで無効にする共通カテゴリ: ${disabledCommonList.join(", ")}`
+                    : "";
+                const setName = setItem.name || "無題セット";
                 const card = document.createElement("button");
                 card.type = "button";
                 card.className = `ass-picker-card ${isPicked ? "is-picked" : ""}`;
@@ -922,14 +985,14 @@ export class AnimaSetStudioModal {
                         </div>
                         <div class="ass-picker-card-content">
                             <div class="ass-picker-card-top">
-                                <strong>${escapeHtml(setItem.name)}</strong>
-                                <span class="ass-badge-group">
-                                    ${setItem.aspect_ratio ? `<span class="ass-badge-ratio">📐 ${escapeHtml(setItem.aspect_ratio)}</span>` : ""}
-                                    ${formatDisabledCommonSummary(setItem.disabled_common_categories) ? `<span class="ass-badge-common-off">${escapeHtml(formatDisabledCommonSummary(setItem.disabled_common_categories))}</span>` : ""}
-                                    <span class="ass-badge-soft">LoRA ${loraCount}</span>
-                                </span>
+                                <strong class="ass-picker-card-name" title="${escapeHtml(setName)}">${escapeHtml(setName)}</strong>
                             </div>
-                            <div class="ass-picker-cats">${cats.length ? cats.map((c) => `<span>${escapeHtml(c)}</span>`).join("") : '<span class="ass-muted">カテゴリ名なし</span>'}</div>
+                            <div class="ass-badge-group ass-picker-card-badges">
+                                <span class="ass-badge-soft">LoRA ${loraCount}</span>
+                                ${setItem.aspect_ratio ? `<span class="ass-badge-ratio">📐 ${escapeHtml(setItem.aspect_ratio)}</span>` : ""}
+                                ${disabledCommonBadge ? `<span class="ass-badge-common-off" title="${escapeHtml(disabledCommonTitle)}">${escapeHtml(disabledCommonBadge)}</span>` : ""}
+                            </div>
+                            <div class="ass-picker-cats">${cats.length ? cats.map((c) => `<span title="${escapeHtml(c)}">${escapeHtml(c)}</span>`).join("") : '<span class="ass-muted">カテゴリ名なし</span>'}</div>
                         </div>
                     </div>
                 `;
@@ -1058,6 +1121,20 @@ export class AnimaSetStudioModal {
         };
     }
 
+    refreshSetsTabView({ rebuildList = false, resetEditorScroll = false } = {}) {
+        if (this.activeTab === "sets" && this._setsTabCtx) {
+            this._setsTabCtx.syncImportBusyState();
+            if (rebuildList) {
+                this._setsTabCtx.renderSavedList({ preserveScroll: true });
+            } else {
+                this._setsTabCtx.syncSavedListSelection();
+            }
+            this._setsTabCtx.renderEditorPane({ resetScroll: resetEditorScroll });
+            return;
+        }
+        this.render();
+    }
+
     async uploadThumbnailIntoEditor(file) {
         if (!file || this.isUploadingThumb) return;
         const lowerName = String(file.name || "").toLowerCase();
@@ -1070,7 +1147,7 @@ export class AnimaSetStudioModal {
         }
 
         this.isUploadingThumb = true;
-        this.render();
+        this.refreshSetsTabView({ rebuildList: false, resetEditorScroll: false });
         try {
             const uploaded = await uploadSetThumbnail(file);
             if (!this.editingSet) this.startNewSet(false);
@@ -1084,7 +1161,7 @@ export class AnimaSetStudioModal {
             this.notify(`サムネイル登録失敗: ${err.message}`, "error");
         } finally {
             this.isUploadingThumb = false;
-            this.render();
+            this.refreshSetsTabView({ rebuildList: false, resetEditorScroll: false });
         }
     }
 
@@ -1100,7 +1177,7 @@ export class AnimaSetStudioModal {
         }
 
         this.isImportingImage = true;
-        this.render();
+        this.refreshSetsTabView({ rebuildList: false, resetEditorScroll: false });
         try {
             const imported = await importSetFromImage(file);
             const boxes = Array.isArray(imported.prompt_boxes) && imported.prompt_boxes.length
@@ -1175,7 +1252,7 @@ export class AnimaSetStudioModal {
             this.notify(`画像読み込み失敗: ${err.message}`, "error");
         } finally {
             this.isImportingImage = false;
-            this.render();
+            this.refreshSetsTabView({ rebuildList: false, resetEditorScroll: Boolean(asNew) });
         }
     }
 
@@ -1191,21 +1268,9 @@ export class AnimaSetStudioModal {
             else this.startNewSet(true);
         }
 
-        const editingThumbUrl = getSetThumbnailUrl(this.editingSet.thumbnail);
-        const thumbInfoText = this.lastThumbMeta && this.lastThumbMeta.thumbnail === this.editingSet.thumbnail
-            ? `${String(this.lastThumbMeta.format || "webp").toUpperCase()} · 約${Math.max(1, Math.round((this.lastThumbMeta.size_bytes || 0) / 1024))}KB`
-            : this.editingSet.thumbnail
-                ? `${this.editingSet.thumbnail.split(".").pop().toUpperCase()} 軽量済`
-                : "最大320px WebPに自動軽量化";
-
-        const baseRes = normalizeBaseResolution(this.state?.settings?.base_resolution ?? DEFAULT_BASE_RESOLUTION);
-        const defRatio = normalizeAspectRatio(this.state?.settings?.default_aspect_ratio, false) || DEFAULT_ASPECT_RATIO;
-        const editRatio = normalizeAspectRatio(this.editingSet.aspect_ratio, true);
-        const editIsCustomRatio = Boolean(editRatio) && !isPresetAspectRatio(editRatio);
-        const [editCustomW, editCustomH] = editIsCustomRatio ? parseAspectRatioParts(editRatio) : [4, 5];
-        const editRatioPreview = formatSetResolutionBadge(baseRes, editRatio, defRatio);
-
         mainEl.innerHTML = `
+            <input type="file" accept="image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg" data-import-file hidden />
+            <input type="file" accept="image/*" data-thumb-file hidden />
             <div class="ass-sets-layout">
                 <aside class="ass-pane ass-pane-setlist">
                     <div class="ass-pane-toolbar">
@@ -1219,112 +1284,7 @@ export class AnimaSetStudioModal {
                     <div class="ass-saved-sets-list" data-saved-list></div>
                 </aside>
 
-                <section class="ass-pane ass-pane-editor" data-editor-pane>
-                    <input type="file" accept="image/png,image/webp,image/jpeg,.png,.webp,.jpg,.jpeg" data-import-file hidden />
-                    <input type="file" accept="image/*" data-thumb-file hidden />
-
-                    <div class="ass-editor-top">
-                        <div class="ass-thumb-uploader ${editingThumbUrl ? "has-image" : ""} ${this.isUploadingThumb ? "is-busy" : ""}" data-thumb-dropzone title="クリックまたは画像ドロップでセットのサムネイルを設定（自動で320px以下の軽量WebPに変換されます）">
-                            ${editingThumbUrl
-                                ? `<img src="${escapeHtml(editingThumbUrl)}" alt="セットサムネイル" />`
-                                : `<span class="ass-thumb-placeholder">${this.isUploadingThumb ? "⏳" : "📷"}</span>`}
-                            ${editingThumbUrl ? `<button type="button" class="ass-thumb-clear" data-thumb-clear title="サムネイルを削除">✕</button>` : ""}
-                        </div>
-                        <div class="ass-field ass-grow">
-                            <label class="ass-label">セット名</label>
-                            <input type="text" class="ass-input ass-name-input" data-edit-name placeholder="例：制服衣装セット / カフェ背景セット" value="${escapeHtml(this.editingSet.name || "")}" />
-                            <div class="ass-thumb-controls-row">
-                                <button type="button" class="ass-btn-xs" data-thumb-pick ${this.isUploadingThumb ? "disabled" : ""}>
-                                    ${this.isUploadingThumb ? "⏳ 軽量化中..." : editingThumbUrl ? "📷 サムネ変更" : "📷 サムネ画像アップ"}
-                                </button>
-                                <span class="ass-thumb-meta">${escapeHtml(thumbInfoText)}</span>
-                            </div>
-                            <div class="ass-ratio-editor-row">
-                                <span class="ass-label-inline">アスペクト比</span>
-                                <select class="ass-select ass-ratio-select-sm" data-edit-ratio-select>
-                                    <option value="" ${!editRatio ? "selected" : ""}>共通設定のまま (${escapeHtml(defRatio)})</option>
-                                    ${ASPECT_RATIO_PRESETS.map(
-                                        (p) => `<option value="${p.value}" ${editRatio === p.value ? "selected" : ""}>${escapeHtml(p.label)}</option>`,
-                                    ).join("")}
-                                    <option value="__custom__" ${editIsCustomRatio ? "selected" : ""}>カスタム比率...</option>
-                                </select>
-                                <span class="ass-ratio-custom-wrap" data-edit-ratio-custom ${editIsCustomRatio ? "" : "hidden"}>
-                                    <input type="number" class="ass-input ass-ratio-num" data-edit-ratio-w min="1" max="100" step="any" value="${escapeHtml(editCustomW)}" />
-                                    <span class="ass-muted">:</span>
-                                    <input type="number" class="ass-input ass-ratio-num" data-edit-ratio-h min="1" max="100" step="any" value="${escapeHtml(editCustomH)}" />
-                                </span>
-                                <span class="ass-badge-ratio" data-edit-ratio-preview title="イラスト集作成タブの現在の基準解像度 (${baseRes}px) での出力サイズ目安">${escapeHtml(editRatioPreview)}</span>
-                            </div>
-                        </div>
-                        <div class="ass-editor-top-btns">
-                            <button type="button" class="ass-btn-primary" data-save-set>💾 セットを保存</button>
-                        </div>
-                    </div>
-
-                    <div class="ass-import-dropzone ${this.isImportingImage ? "is-busy" : ""}" data-import-dropzone>
-                        <div class="ass-import-dropzone-main">
-                            <span class="ass-import-icon">${this.isImportingImage ? "⏳" : "🖼️"}</span>
-                            <div class="ass-import-text">
-                                <strong>${this.isImportingImage ? "画像メタデータを解析中..." : "画像からカテゴリ別プロンプトとLoRAを読み込む"}</strong>
-                                <span>PNG / WebP / JPEG をここにドラッグ＆ドロップ、または右のボタンから選択（ComfyUI / Anima-Tools / A1111 対応）</span>
-                            </div>
-                        </div>
-                        <div class="ass-import-actions">
-                            <label class="ass-import-mode-check" title="チェック時はドロップで新規セットを作成します（オフ時は現在編集中のセット欄へ上書き読込）">
-                                <input type="checkbox" data-import-as-new ${this.importAsNewOnDrop ? "checked" : ""} />
-                                <span>ドロップ時は新規</span>
-                            </label>
-                            <button type="button" class="ass-btn-xs" data-import-btn-new ${this.isImportingImage ? "disabled" : ""}>画像から新規</button>
-                            <button type="button" class="ass-btn-xs" data-import-btn-current ${this.isImportingImage ? "disabled" : ""}>編集中へ読込</button>
-                        </div>
-                    </div>
-
-                    ${this.lastImportInfo ? `
-                        <div class="ass-import-banner" data-import-banner>
-                            <div class="ass-import-banner-main">
-                                <span class="ass-badge-soft">${escapeHtml(this.lastImportInfo.source_label)}</span>
-                                <span class="ass-import-banner-summary">
-                                    <strong>${escapeHtml(this.lastImportInfo.filename)}</strong> から読込済
-                                    （LoRA ${this.lastImportInfo.lora_count}件 / プロンプト ${(this.editingSet.prompt_boxes || []).length}枠）
-                                </span>
-                                ${this.lastImportInfo.warnings.length ? `<span class="ass-import-warning">⚠️ ${escapeHtml(this.lastImportInfo.warnings.join(" / "))}</span>` : ""}
-                            </div>
-                            <div class="ass-import-banner-actions">
-                                ${this.lastImportInfo.auto_categorized ? `
-                                    <button type="button" class="ass-btn-xs" data-toggle-import-mode title="単一プロンプト画像の自動カテゴリ分けと1枠表示を切り替えます">
-                                        ${this.lastImportInfo.mode === "auto" ? "📄 1枠のままにする" : "🏷️ 自動カテゴリ分けに戻す"}
-                                    </button>
-                                ` : ""}
-                                <button type="button" class="ass-icon-btn" data-dismiss-import-banner title="閉じる">✕</button>
-                            </div>
-                        </div>
-                    ` : ""}
-
-                    <div class="ass-common-off-panel">
-                        <div class="ass-common-off-header">
-                            <span class="ass-section-title">このセットで無効にする共通プロンプトのカテゴリ</span>
-                            <span class="ass-hint-inline">選択したカテゴリは、このセットを生成する時だけ「共通プロンプト」から除外されます（セット自身のプロンプトやイラスト集側の除外設定とは独立）</span>
-                        </div>
-                        <div class="ass-common-off-body">
-                            <div class="ass-common-off-chips" data-edit-common-off-chips></div>
-                            <div class="ass-common-off-add">
-                                <input type="text" class="ass-input ass-common-off-input" data-edit-common-off-input placeholder="任意のカテゴリ名を追加..." />
-                                <button type="button" class="ass-btn-xs" data-edit-common-off-add>+ 追加</button>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="ass-editor-grid">
-                        <div class="ass-section-block">
-                            <div class="ass-section-title">LoRAリスト（Anima Multi LoRA Loader 互換）</div>
-                            <div data-edit-loras></div>
-                        </div>
-                        <div class="ass-section-block">
-                            <div class="ass-section-title">カテゴリ別プロンプト（Anima Prompt Plus 互換）</div>
-                            <div data-edit-prompts></div>
-                        </div>
-                    </div>
-                </section>
+                <section class="ass-pane ass-pane-editor" data-editor-pane></section>
             </div>
         `;
 
@@ -1342,102 +1302,25 @@ export class AnimaSetStudioModal {
             this.render();
         };
 
-        const searchEl = mainEl.querySelector("[data-set-search]");
-        searchEl.addEventListener("input", () => {
-            this.setSearchQuery = searchEl.value;
-            renderSavedList();
-        });
-        searchEl.addEventListener("keydown", (e) => e.stopPropagation());
-
-        mainEl.querySelector("[data-new-set]").onclick = () => {
-            this.startNewSet(false);
-            this.render();
-        };
-        mainEl.querySelector("[data-new-template-set]").onclick = () => {
-            this.startNewSet(true);
-            this.render();
-        };
-
-        // Thumbnail upload controls & dedicated drag-and-drop
-        const thumbFileInput = mainEl.querySelector("[data-thumb-file]");
-        const thumbDropzone = mainEl.querySelector("[data-thumb-dropzone]");
-        const openThumbPicker = () => {
-            if (this.isUploadingThumb) return;
-            thumbFileInput.value = "";
-            thumbFileInput.click();
-        };
-        mainEl.querySelector("[data-thumb-pick]").onclick = openThumbPicker;
-        thumbDropzone.onclick = (e) => {
-            if (e.target.closest("[data-thumb-clear]")) return;
-            openThumbPicker();
-        };
-        const thumbClearBtn = mainEl.querySelector("[data-thumb-clear]");
-        if (thumbClearBtn) {
-            thumbClearBtn.onclick = (e) => {
-                e.stopPropagation();
-                this.editingSet.thumbnail = "";
-                this.lastThumbMeta = null;
-                this.render();
-            };
-        }
-        thumbFileInput.onchange = () => {
-            const file = thumbFileInput.files?.[0];
-            if (file) void this.uploadThumbnailIntoEditor(file);
-        };
-        thumbDropzone.addEventListener("dragenter", (e) => {
-            if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
-            e.preventDefault();
-            e.stopPropagation();
-            thumbDropzone.classList.add("is-dragover");
-        });
-        thumbDropzone.addEventListener("dragover", (e) => {
-            if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = "copy";
-            thumbDropzone.classList.add("is-dragover");
-        });
-        thumbDropzone.addEventListener("dragleave", (e) => {
-            e.stopPropagation();
-            thumbDropzone.classList.remove("is-dragover");
-        });
-        thumbDropzone.addEventListener("drop", (e) => {
-            if (!Array.from(e.dataTransfer?.types || []).includes("Files")) return;
-            e.preventDefault();
-            e.stopPropagation();
-            thumbDropzone.classList.remove("is-dragover");
-            const file = e.dataTransfer?.files?.[0];
-            if (file) void this.uploadThumbnailIntoEditor(file);
-        });
-
-        // Image import controls & drag-and-drop
-        const fileInput = mainEl.querySelector("[data-import-file]");
-        const dropzone = mainEl.querySelector("[data-import-dropzone]");
+        const layoutEl = mainEl.querySelector(".ass-sets-layout");
+        const setlistPane = mainEl.querySelector(".ass-pane-setlist");
+        const listHost = mainEl.querySelector("[data-saved-list]");
         const editorPane = mainEl.querySelector("[data-editor-pane]");
-        const asNewCheckbox = mainEl.querySelector("[data-import-as-new]");
-        let pendingImportAsNew = this.importAsNewOnDrop;
+        const fileInput = mainEl.querySelector("[data-import-file]");
+        const thumbFileInput = mainEl.querySelector("[data-thumb-file]");
+        const newFromImageBtn = mainEl.querySelector("[data-new-from-image]");
 
+        let pendingImportAsNew = this.importAsNewOnDrop;
         const openImagePicker = (asNew) => {
+            if (this.isImportingImage) return;
             pendingImportAsNew = Boolean(asNew);
             fileInput.value = "";
             fileInput.click();
         };
-
-        asNewCheckbox.onchange = () => {
-            this.importAsNewOnDrop = asNewCheckbox.checked;
-        };
-        mainEl.querySelector("[data-new-from-image]").onclick = () => openImagePicker(true);
-        mainEl.querySelector("[data-import-btn-new]").onclick = (e) => {
-            e.stopPropagation();
-            openImagePicker(true);
-        };
-        mainEl.querySelector("[data-import-btn-current]").onclick = (e) => {
-            e.stopPropagation();
-            openImagePicker(false);
-        };
-        dropzone.onclick = (e) => {
-            if (e.target.closest("button, label, input")) return;
-            openImagePicker(this.importAsNewOnDrop);
+        const openThumbPicker = () => {
+            if (this.isUploadingThumb) return;
+            thumbFileInput.value = "";
+            thumbFileInput.click();
         };
 
         fileInput.onchange = () => {
@@ -1445,6 +1328,10 @@ export class AnimaSetStudioModal {
             if (file) {
                 void this.importImageIntoEditor(file, { asNew: pendingImportAsNew });
             }
+        };
+        thumbFileInput.onchange = () => {
+            const file = thumbFileInput.files?.[0];
+            if (file) void this.uploadThumbnailIntoEditor(file);
         };
 
         const hasDraggedFiles = (e) => {
@@ -1454,236 +1341,467 @@ export class AnimaSetStudioModal {
         };
 
         let dragDepth = 0;
+        const setImportDropHighlight = (on) => {
+            const dz = editorPane.querySelector("[data-import-dropzone]");
+            if (dz) dz.classList.toggle("is-dragover", on);
+        };
         editorPane.addEventListener("dragenter", (e) => {
             if (!hasDraggedFiles(e)) return;
             e.preventDefault();
             dragDepth += 1;
-            dropzone.classList.add("is-dragover");
+            if (!e.target?.closest?.("[data-thumb-dropzone]")) {
+                setImportDropHighlight(true);
+            }
         });
         editorPane.addEventListener("dragover", (e) => {
             if (!hasDraggedFiles(e)) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
-            dropzone.classList.add("is-dragover");
+            if (!e.target?.closest?.("[data-thumb-dropzone]")) {
+                setImportDropHighlight(true);
+            }
         });
         editorPane.addEventListener("dragleave", (e) => {
             if (!hasDraggedFiles(e)) return;
             dragDepth = Math.max(0, dragDepth - 1);
-            if (dragDepth === 0) dropzone.classList.remove("is-dragover");
+            if (dragDepth === 0) setImportDropHighlight(false);
         });
         editorPane.addEventListener("drop", (e) => {
             if (!hasDraggedFiles(e)) return;
             e.preventDefault();
             dragDepth = 0;
-            dropzone.classList.remove("is-dragover");
+            setImportDropHighlight(false);
             const file = e.dataTransfer?.files?.[0];
             if (file) {
                 void this.importImageIntoEditor(file, { asNew: this.importAsNewOnDrop });
             }
         });
 
-        const toggleModeBtn = mainEl.querySelector("[data-toggle-import-mode]");
-        if (toggleModeBtn && this.lastImportInfo) {
-            toggleModeBtn.onclick = () => {
-                if (this.lastImportInfo.mode === "auto") {
-                    this.lastImportInfo.mode = "raw";
-                    this.editingSet.prompt_boxes = deepClone(this.lastImportInfo.raw_boxes);
-                } else {
-                    this.lastImportInfo.mode = "auto";
-                    this.editingSet.prompt_boxes = deepClone(this.lastImportInfo.auto_boxes);
-                }
-                this.render();
-            };
-        }
-        const dismissBannerBtn = mainEl.querySelector("[data-dismiss-import-banner]");
-        if (dismissBannerBtn) {
-            dismissBannerBtn.onclick = () => {
-                this.lastImportInfo = null;
-                this.render();
-            };
-        }
+        const syncImportBusyState = () => {
+            if (newFromImageBtn) newFromImageBtn.disabled = this.isImportingImage;
+        };
 
-        const nameInput = mainEl.querySelector("[data-edit-name]");
-        nameInput.addEventListener("input", () => {
-            this.editingSet.name = nameInput.value;
-        });
-        nameInput.addEventListener("keydown", (e) => e.stopPropagation());
+        const syncSavedListSelection = () => {
+            const selectedId = this.editingSet?.id || "";
+            listHost.querySelectorAll(".ass-saved-item").forEach((el) => {
+                el.classList.toggle("is-selected", Boolean(selectedId) && el.dataset.setId === selectedId);
+            });
+        };
 
-        // Set aspect ratio editor controls
-        const editRatioSelect = mainEl.querySelector("[data-edit-ratio-select]");
-        const editRatioCustomWrap = mainEl.querySelector("[data-edit-ratio-custom]");
-        const editRatioW = mainEl.querySelector("[data-edit-ratio-w]");
-        const editRatioH = mainEl.querySelector("[data-edit-ratio-h]");
-        const editRatioPreviewEl = mainEl.querySelector("[data-edit-ratio-preview]");
-
-        const setEditingRatio = (nextVal) => {
-            this.editingSet.aspect_ratio = normalizeAspectRatio(nextVal, true);
-            if (editRatioPreviewEl) {
-                editRatioPreviewEl.textContent = formatSetResolutionBadge(baseRes, this.editingSet.aspect_ratio, defRatio);
+        const renderEditorPane = ({ resetScroll = false } = {}) => {
+            if (!this.editingSet) {
+                if (this.sets.length) this.editingSet = deepClone(this.sets[0]);
+                else this.startNewSet(true);
             }
-        };
-        const applyEditCustomRatio = () => {
-            const norm = normalizeAspectRatio(`${editRatioW.value}:${editRatioH.value}`, true);
-            if (norm) setEditingRatio(norm);
-        };
-        editRatioSelect.onchange = () => {
-            const val = editRatioSelect.value;
-            if (val === "__custom__") {
-                editRatioCustomWrap.hidden = false;
-                applyEditCustomRatio();
-            } else {
-                editRatioCustomWrap.hidden = true;
-                setEditingRatio(val);
-            }
-        };
-        for (const inp of [editRatioW, editRatioH]) {
-            inp.addEventListener("input", applyEditCustomRatio);
-            inp.addEventListener("keydown", (e) => e.stopPropagation());
-        }
 
-        // Disabled common prompt categories editor for this set
-        if (!Array.isArray(this.editingSet.disabled_common_categories)) {
-            this.editingSet.disabled_common_categories = [];
-        }
-        const editCommonOffHost = mainEl.querySelector("[data-edit-common-off-chips]");
-        const editCommonOffInput = mainEl.querySelector("[data-edit-common-off-input]");
-        const editCommonOffAddBtn = mainEl.querySelector("[data-edit-common-off-add]");
+            const prevEditorScroll = editorPane.scrollTop;
+            const prevLayoutScroll = layoutEl ? layoutEl.scrollTop : 0;
+            const prevListScroll = listHost.scrollTop;
+            const prevSetlistScroll = setlistPane.scrollTop;
 
-        const renderEditCommonOffChips = () => {
-            const selectedKeys = new Set(
-                (this.editingSet.disabled_common_categories || []).map(normalizeCategoryKey),
-            );
-            const candidates = [];
-            const seen = new Set();
-            const addCandidate = (raw) => {
-                const clean = String(raw || "").trim();
-                const key = normalizeCategoryKey(clean);
-                if (clean && key && !seen.has(key)) {
-                    seen.add(key);
-                    candidates.push(clean);
-                }
+            const editingThumbUrl = getSetThumbnailUrl(this.editingSet.thumbnail);
+            const thumbInfoText = this.lastThumbMeta && this.lastThumbMeta.thumbnail === this.editingSet.thumbnail
+                ? `${String(this.lastThumbMeta.format || "webp").toUpperCase()} · 約${Math.max(1, Math.round((this.lastThumbMeta.size_bytes || 0) / 1024))}KB`
+                : this.editingSet.thumbnail
+                    ? `${this.editingSet.thumbnail.split(".").pop().toUpperCase()} 軽量済`
+                    : "最大320px WebPに自動軽量化";
+
+            const baseRes = normalizeBaseResolution(this.state?.settings?.base_resolution ?? DEFAULT_BASE_RESOLUTION);
+            const defRatio = normalizeAspectRatio(this.state?.settings?.default_aspect_ratio, false) || DEFAULT_ASPECT_RATIO;
+            const editRatio = normalizeAspectRatio(this.editingSet.aspect_ratio, true);
+            const editIsCustomRatio = Boolean(editRatio) && !isPresetAspectRatio(editRatio);
+            const [editCustomW, editCustomH] = editIsCustomRatio ? parseAspectRatioParts(editRatio) : [4, 5];
+            const editRatioPreview = formatSetResolutionBadge(baseRes, editRatio, defRatio);
+
+            editorPane.innerHTML = `
+                <div class="ass-editor-top">
+                    <div class="ass-thumb-uploader ${editingThumbUrl ? "has-image" : ""} ${this.isUploadingThumb ? "is-busy" : ""}" data-thumb-dropzone title="クリックまたは画像ドロップでセットのサムネイルを設定（自動で320px以下の軽量WebPに変換されます）">
+                        ${editingThumbUrl
+                            ? `<img src="${escapeHtml(editingThumbUrl)}" alt="セットサムネイル" />`
+                            : `<span class="ass-thumb-placeholder">${this.isUploadingThumb ? "⏳" : "📷"}</span>`}
+                        ${editingThumbUrl ? `<button type="button" class="ass-thumb-clear" data-thumb-clear title="サムネイルを削除">✕</button>` : ""}
+                    </div>
+                    <div class="ass-field ass-grow">
+                        <label class="ass-label">セット名</label>
+                        <input type="text" class="ass-input ass-name-input" data-edit-name placeholder="例：制服衣装セット / カフェ背景セット" value="${escapeHtml(this.editingSet.name || "")}" />
+                        <div class="ass-thumb-controls-row">
+                            <button type="button" class="ass-btn-xs" data-thumb-pick ${this.isUploadingThumb ? "disabled" : ""}>
+                                ${this.isUploadingThumb ? "⏳ 軽量化中..." : editingThumbUrl ? "📷 サムネ変更" : "📷 サムネ画像アップ"}
+                            </button>
+                            <span class="ass-thumb-meta">${escapeHtml(thumbInfoText)}</span>
+                        </div>
+                        <div class="ass-ratio-editor-row">
+                            <span class="ass-label-inline">アスペクト比</span>
+                            <select class="ass-select ass-ratio-select-sm" data-edit-ratio-select>
+                                <option value="" ${!editRatio ? "selected" : ""}>共通設定のまま (${escapeHtml(defRatio)})</option>
+                                ${ASPECT_RATIO_PRESETS.map(
+                                    (p) => `<option value="${p.value}" ${editRatio === p.value ? "selected" : ""}>${escapeHtml(p.label)}</option>`,
+                                ).join("")}
+                                <option value="__custom__" ${editIsCustomRatio ? "selected" : ""}>カスタム比率...</option>
+                            </select>
+                            <span class="ass-ratio-custom-wrap" data-edit-ratio-custom ${editIsCustomRatio ? "" : "hidden"}>
+                                <input type="number" class="ass-input ass-ratio-num" data-edit-ratio-w min="1" max="100" step="any" value="${escapeHtml(editCustomW)}" />
+                                <span class="ass-muted">:</span>
+                                <input type="number" class="ass-input ass-ratio-num" data-edit-ratio-h min="1" max="100" step="any" value="${escapeHtml(editCustomH)}" />
+                            </span>
+                            <span class="ass-badge-ratio" data-edit-ratio-preview title="イラスト集作成タブの現在の基準解像度 (${baseRes}px) での出力サイズ目安">${escapeHtml(editRatioPreview)}</span>
+                        </div>
+                    </div>
+                    <div class="ass-editor-top-btns">
+                        <button type="button" class="ass-btn-primary" data-save-set>💾 セットを保存</button>
+                    </div>
+                </div>
+
+                <div class="ass-import-dropzone ${this.isImportingImage ? "is-busy" : ""}" data-import-dropzone>
+                    <div class="ass-import-dropzone-main">
+                        <span class="ass-import-icon">${this.isImportingImage ? "⏳" : "🖼️"}</span>
+                        <div class="ass-import-text">
+                            <strong>${this.isImportingImage ? "画像メタデータを解析中..." : "画像からカテゴリ別プロンプトとLoRAを読み込む"}</strong>
+                            <span>PNG / WebP / JPEG をここにドラッグ＆ドロップ、または右のボタンから選択（ComfyUI / Anima-Tools / A1111 対応）</span>
+                        </div>
+                    </div>
+                    <div class="ass-import-actions">
+                        <label class="ass-import-mode-check" title="チェック時はドロップで新規セットを作成します（オフ時は現在編集中のセット欄へ上書き読込）">
+                            <input type="checkbox" data-import-as-new ${this.importAsNewOnDrop ? "checked" : ""} />
+                            <span>ドロップ時は新規</span>
+                        </label>
+                        <button type="button" class="ass-btn-xs" data-import-btn-new ${this.isImportingImage ? "disabled" : ""}>画像から新規</button>
+                        <button type="button" class="ass-btn-xs" data-import-btn-current ${this.isImportingImage ? "disabled" : ""}>編集中へ読込</button>
+                    </div>
+                </div>
+
+                ${this.lastImportInfo ? `
+                    <div class="ass-import-banner" data-import-banner>
+                        <div class="ass-import-banner-main">
+                            <span class="ass-badge-soft">${escapeHtml(this.lastImportInfo.source_label)}</span>
+                            <span class="ass-import-banner-summary">
+                                <strong>${escapeHtml(this.lastImportInfo.filename)}</strong> から読込済
+                                （LoRA ${this.lastImportInfo.lora_count}件 / プロンプト ${(this.editingSet.prompt_boxes || []).length}枠）
+                            </span>
+                            ${this.lastImportInfo.warnings.length ? `<span class="ass-import-warning">⚠️ ${escapeHtml(this.lastImportInfo.warnings.join(" / "))}</span>` : ""}
+                        </div>
+                        <div class="ass-import-banner-actions">
+                            ${this.lastImportInfo.auto_categorized ? `
+                                <button type="button" class="ass-btn-xs" data-toggle-import-mode title="単一プロンプト画像の自動カテゴリ分けと1枠表示を切り替えます">
+                                    ${this.lastImportInfo.mode === "auto" ? "📄 1枠のままにする" : "🏷️ 自動カテゴリ分けに戻す"}
+                                </button>
+                            ` : ""}
+                            <button type="button" class="ass-icon-btn" data-dismiss-import-banner title="閉じる">✕</button>
+                        </div>
+                    </div>
+                ` : ""}
+
+                <div class="ass-common-off-panel">
+                    <div class="ass-common-off-header">
+                        <span class="ass-section-title">このセットで無効にする共通プロンプトのカテゴリ</span>
+                        <span class="ass-hint-inline">選択したカテゴリは、このセットを生成する時だけ「共通プロンプト」から除外されます（セット自身のプロンプトやイラスト集側の除外設定とは独立）</span>
+                    </div>
+                    <div class="ass-common-off-body">
+                        <div class="ass-common-off-chips" data-edit-common-off-chips></div>
+                        <div class="ass-common-off-add">
+                            <input type="text" class="ass-input ass-common-off-input" data-edit-common-off-input placeholder="任意のカテゴリ名を追加..." />
+                            <button type="button" class="ass-btn-xs" data-edit-common-off-add>+ 追加</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ass-editor-grid">
+                    <div class="ass-section-block">
+                        <div class="ass-section-title">LoRAリスト（Anima Multi LoRA Loader 互換）</div>
+                        <div data-edit-loras></div>
+                    </div>
+                    <div class="ass-section-block">
+                        <div class="ass-section-title">カテゴリ別プロンプト（Anima Prompt Plus 互換）</div>
+                        <div data-edit-prompts></div>
+                    </div>
+                </div>
+            `;
+
+            // Thumbnail upload controls & dedicated drag-and-drop
+            const thumbDropzone = editorPane.querySelector("[data-thumb-dropzone]");
+            editorPane.querySelector("[data-thumb-pick]").onclick = openThumbPicker;
+            thumbDropzone.onclick = (e) => {
+                if (e.target.closest("[data-thumb-clear]")) return;
+                openThumbPicker();
             };
-            // Common prompt categories first, then already-selected, then standard & set categories
-            for (const c of collectCommonCategoryNames(this.state?.common_prompt_boxes || [])) addCandidate(c);
-            for (const c of this.editingSet.disabled_common_categories || []) addCandidate(c);
-            for (const c of ["品質", "画師", "キャラ", "体格", "衣装", "ポーズ", "背景"]) addCandidate(c);
-            for (const b of this.editingSet.prompt_boxes || []) addCandidate(b?.label);
-
-            editCommonOffHost.innerHTML = "";
-            for (const cat of candidates) {
-                const key = normalizeCategoryKey(cat);
-                const isOff = selectedKeys.has(key);
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = `ass-common-off-chip ${isOff ? "is-off" : ""}`;
-                btn.innerHTML = `<span>${isOff ? "🚫" : "✓"}</span><span>${escapeHtml(cat)}</span>`;
-                btn.title = isOff
-                    ? `共通プロンプトの「${cat}」はこのセットでは無効です（クリックで解除）`
-                    : `クリックするとこのセットでのみ共通プロンプトの「${cat}」を無効にします`;
-                btn.onclick = () => {
-                    if (isOff) {
-                        this.editingSet.disabled_common_categories =
-                            (this.editingSet.disabled_common_categories || []).filter(
-                                (c) => normalizeCategoryKey(c) !== key,
-                            );
-                    } else {
-                        this.editingSet.disabled_common_categories = [
-                            ...(this.editingSet.disabled_common_categories || []),
-                            cat,
-                        ];
-                    }
-                    renderEditCommonOffChips();
+            const thumbClearBtn = editorPane.querySelector("[data-thumb-clear]");
+            if (thumbClearBtn) {
+                thumbClearBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    this.editingSet.thumbnail = "";
+                    this.lastThumbMeta = null;
+                    renderEditorPane({ resetScroll: false });
                 };
-                editCommonOffHost.appendChild(btn);
             }
-        };
-
-        const addCustomDisabledCommonCategory = () => {
-            const label = String(editCommonOffInput.value || "").trim();
-            const key = normalizeCategoryKey(label);
-            if (!label || !key) return;
-            const existing = new Set((this.editingSet.disabled_common_categories || []).map(normalizeCategoryKey));
-            if (!existing.has(key)) {
-                this.editingSet.disabled_common_categories = [
-                    ...(this.editingSet.disabled_common_categories || []),
-                    label,
-                ];
-            }
-            editCommonOffInput.value = "";
-            renderEditCommonOffChips();
-        };
-
-        editCommonOffAddBtn.onclick = addCustomDisabledCommonCategory;
-        editCommonOffInput.addEventListener("keydown", (e) => {
-            e.stopPropagation();
-            if (e.key === "Enter") {
+            thumbDropzone.addEventListener("dragenter", (e) => {
+                if (!hasDraggedFiles(e)) return;
                 e.preventDefault();
-                addCustomDisabledCommonCategory();
-            }
-        });
-        renderEditCommonOffChips();
+                e.stopPropagation();
+                setImportDropHighlight(false);
+                thumbDropzone.classList.add("is-dragover");
+            });
+            thumbDropzone.addEventListener("dragover", (e) => {
+                if (!hasDraggedFiles(e)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "copy";
+                setImportDropHighlight(false);
+                thumbDropzone.classList.add("is-dragover");
+            });
+            thumbDropzone.addEventListener("dragleave", (e) => {
+                e.stopPropagation();
+                thumbDropzone.classList.remove("is-dragover");
+            });
+            thumbDropzone.addEventListener("drop", (e) => {
+                if (!hasDraggedFiles(e)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                dragDepth = 0;
+                setImportDropHighlight(false);
+                thumbDropzone.classList.remove("is-dragover");
+                const file = e.dataTransfer?.files?.[0];
+                if (file) void this.uploadThumbnailIntoEditor(file);
+            });
 
-        mainEl.querySelector("[data-save-set]").onclick = async () => {
-            const trimmed = String(this.editingSet.name || "").trim();
-            if (!trimmed) {
-                this.notify("セット名を入力してください", "warn");
-                nameInput.focus();
-                return;
-            }
-            try {
-                const saved = await saveSet({
-                    id: this.editingSet.id || undefined,
-                    name: trimmed,
-                    thumbnail: this.editingSet.thumbnail || "",
-                    aspect_ratio: this.editingSet.aspect_ratio || "",
-                    disabled_common_categories: this.editingSet.disabled_common_categories || [],
-                    separator: this.editingSet.separator ?? ", ",
-                    loras: this.editingSet.loras || [],
-                    prompt_boxes: this.editingSet.prompt_boxes || [],
-                });
-                this.editingSet = deepClone(saved);
-                // Keep thumbnails, aspect_ratio & disabled_common_categories in sync for matching called instances
-                let syncedInstances = false;
-                for (const inst of this.state?.selected_sets || []) {
-                    if (inst.source_set_id === saved.id) {
-                        inst.thumbnail = saved.thumbnail || "";
-                        inst.aspect_ratio = saved.aspect_ratio || "";
-                        inst.disabled_common_categories = deepClone(saved.disabled_common_categories || []);
-                        syncedInstances = true;
+            // Image import dropzone buttons
+            const dropzone = editorPane.querySelector("[data-import-dropzone]");
+            const asNewCheckbox = editorPane.querySelector("[data-import-as-new]");
+            asNewCheckbox.onchange = () => {
+                this.importAsNewOnDrop = asNewCheckbox.checked;
+            };
+            editorPane.querySelector("[data-import-btn-new]").onclick = (e) => {
+                e.stopPropagation();
+                openImagePicker(true);
+            };
+            editorPane.querySelector("[data-import-btn-current]").onclick = (e) => {
+                e.stopPropagation();
+                openImagePicker(false);
+            };
+            dropzone.onclick = (e) => {
+                if (e.target.closest("button, label, input")) return;
+                openImagePicker(this.importAsNewOnDrop);
+            };
+
+            const toggleModeBtn = editorPane.querySelector("[data-toggle-import-mode]");
+            if (toggleModeBtn && this.lastImportInfo) {
+                toggleModeBtn.onclick = () => {
+                    if (this.lastImportInfo.mode === "auto") {
+                        this.lastImportInfo.mode = "raw";
+                        this.editingSet.prompt_boxes = deepClone(this.lastImportInfo.raw_boxes);
+                    } else {
+                        this.lastImportInfo.mode = "auto";
+                        this.editingSet.prompt_boxes = deepClone(this.lastImportInfo.auto_boxes);
                     }
+                    renderEditorPane({ resetScroll: false });
+                };
+            }
+            const dismissBannerBtn = editorPane.querySelector("[data-dismiss-import-banner]");
+            if (dismissBannerBtn) {
+                dismissBannerBtn.onclick = () => {
+                    this.lastImportInfo = null;
+                    renderEditorPane({ resetScroll: false });
+                };
+            }
+
+            const nameInput = editorPane.querySelector("[data-edit-name]");
+            nameInput.addEventListener("input", () => {
+                this.editingSet.name = nameInput.value;
+            });
+            nameInput.addEventListener("keydown", (e) => e.stopPropagation());
+
+            // Set aspect ratio editor controls
+            const editRatioSelect = editorPane.querySelector("[data-edit-ratio-select]");
+            const editRatioCustomWrap = editorPane.querySelector("[data-edit-ratio-custom]");
+            const editRatioW = editorPane.querySelector("[data-edit-ratio-w]");
+            const editRatioH = editorPane.querySelector("[data-edit-ratio-h]");
+            const editRatioPreviewEl = editorPane.querySelector("[data-edit-ratio-preview]");
+
+            const setEditingRatio = (nextVal) => {
+                this.editingSet.aspect_ratio = normalizeAspectRatio(nextVal, true);
+                if (editRatioPreviewEl) {
+                    editRatioPreviewEl.textContent = formatSetResolutionBadge(baseRes, this.editingSet.aspect_ratio, defRatio);
                 }
-                if (syncedInstances) this.scheduleSaveState();
-                await this.refreshSetsList();
-                this.render();
-                this.notify(`セット「${saved.name}」を保存しました`, "success");
-            } catch (err) {
-                this.notify(`保存エラー: ${err.message}`, "error");
+            };
+            const applyEditCustomRatio = () => {
+                const norm = normalizeAspectRatio(`${editRatioW.value}:${editRatioH.value}`, true);
+                if (norm) setEditingRatio(norm);
+            };
+            editRatioSelect.onchange = () => {
+                const val = editRatioSelect.value;
+                if (val === "__custom__") {
+                    editRatioCustomWrap.hidden = false;
+                    applyEditCustomRatio();
+                } else {
+                    editRatioCustomWrap.hidden = true;
+                    setEditingRatio(val);
+                }
+            };
+            for (const inp of [editRatioW, editRatioH]) {
+                inp.addEventListener("input", applyEditCustomRatio);
+                inp.addEventListener("keydown", (e) => e.stopPropagation());
+            }
+
+            // Disabled common prompt categories editor for this set
+            if (!Array.isArray(this.editingSet.disabled_common_categories)) {
+                this.editingSet.disabled_common_categories = [];
+            }
+            const editCommonOffHost = editorPane.querySelector("[data-edit-common-off-chips]");
+            const editCommonOffInput = editorPane.querySelector("[data-edit-common-off-input]");
+            const editCommonOffAddBtn = editorPane.querySelector("[data-edit-common-off-add]");
+
+            const renderEditCommonOffChips = () => {
+                const selectedKeys = new Set(
+                    (this.editingSet.disabled_common_categories || []).map(normalizeCategoryKey),
+                );
+                const candidates = [];
+                const seen = new Set();
+                const addCandidate = (raw) => {
+                    const clean = String(raw || "").trim();
+                    const key = normalizeCategoryKey(clean);
+                    if (clean && key && !seen.has(key)) {
+                        seen.add(key);
+                        candidates.push(clean);
+                    }
+                };
+                // Common prompt categories first, then already-selected, then standard & set categories
+                for (const c of collectCommonCategoryNames(this.state?.common_prompt_boxes || [])) addCandidate(c);
+                for (const c of this.editingSet.disabled_common_categories || []) addCandidate(c);
+                for (const c of ["品質", "画師", "キャラ", "体格", "衣装", "ポーズ", "背景"]) addCandidate(c);
+                for (const b of this.editingSet.prompt_boxes || []) addCandidate(b?.label);
+
+                editCommonOffHost.innerHTML = "";
+                for (const cat of candidates) {
+                    const key = normalizeCategoryKey(cat);
+                    const isOff = selectedKeys.has(key);
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = `ass-common-off-chip ${isOff ? "is-off" : ""}`;
+                    btn.innerHTML = `<span>${isOff ? "🚫" : "✓"}</span><span>${escapeHtml(cat)}</span>`;
+                    btn.title = isOff
+                        ? `共通プロンプトの「${cat}」はこのセットでは無効です（クリックで解除）`
+                        : `クリックするとこのセットでのみ共通プロンプトの「${cat}」を無効にします`;
+                    btn.onclick = () => {
+                        if (isOff) {
+                            this.editingSet.disabled_common_categories =
+                                (this.editingSet.disabled_common_categories || []).filter(
+                                    (c) => normalizeCategoryKey(c) !== key,
+                                );
+                        } else {
+                            this.editingSet.disabled_common_categories = [
+                                ...(this.editingSet.disabled_common_categories || []),
+                                cat,
+                            ];
+                        }
+                        renderEditCommonOffChips();
+                    };
+                    editCommonOffHost.appendChild(btn);
+                }
+            };
+
+            const addCustomDisabledCommonCategory = () => {
+                const label = String(editCommonOffInput.value || "").trim();
+                const key = normalizeCategoryKey(label);
+                if (!label || !key) return;
+                const existing = new Set((this.editingSet.disabled_common_categories || []).map(normalizeCategoryKey));
+                if (!existing.has(key)) {
+                    this.editingSet.disabled_common_categories = [
+                        ...(this.editingSet.disabled_common_categories || []),
+                        label,
+                    ];
+                }
+                editCommonOffInput.value = "";
+                renderEditCommonOffChips();
+            };
+
+            editCommonOffAddBtn.onclick = addCustomDisabledCommonCategory;
+            editCommonOffInput.addEventListener("keydown", (e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    addCustomDisabledCommonCategory();
+                }
+            });
+            renderEditCommonOffChips();
+
+            editorPane.querySelector("[data-save-set]").onclick = async () => {
+                const trimmed = String(this.editingSet.name || "").trim();
+                if (!trimmed) {
+                    this.notify("セット名を入力してください", "warn");
+                    nameInput.focus();
+                    return;
+                }
+                try {
+                    const saved = await saveSet({
+                        id: this.editingSet.id || undefined,
+                        name: trimmed,
+                        thumbnail: this.editingSet.thumbnail || "",
+                        aspect_ratio: this.editingSet.aspect_ratio || "",
+                        disabled_common_categories: this.editingSet.disabled_common_categories || [],
+                        separator: this.editingSet.separator ?? ", ",
+                        loras: this.editingSet.loras || [],
+                        prompt_boxes: this.editingSet.prompt_boxes || [],
+                    });
+                    this.editingSet = deepClone(saved);
+                    // Keep thumbnails, aspect_ratio & disabled_common_categories in sync for matching called instances
+                    let syncedInstances = false;
+                    for (const inst of this.state?.selected_sets || []) {
+                        if (inst.source_set_id === saved.id) {
+                            inst.thumbnail = saved.thumbnail || "";
+                            inst.aspect_ratio = saved.aspect_ratio || "";
+                            inst.disabled_common_categories = deepClone(saved.disabled_common_categories || []);
+                            syncedInstances = true;
+                        }
+                    }
+                    if (syncedInstances) this.scheduleSaveState();
+                    await this.refreshSetsList();
+                    renderSavedList({ preserveScroll: true });
+                    renderEditorPane({ resetScroll: false });
+                    this.notify(`セット「${saved.name}」を保存しました`, "success");
+                } catch (err) {
+                    this.notify(`保存エラー: ${err.message}`, "error");
+                }
+            };
+
+            renderLoraListEditor(editorPane.querySelector("[data-edit-loras]"), {
+                loras: this.editingSet.loras || [],
+                availableLoras: this.options.loras || [],
+                emptyTitle: "このセットにLoRAはまだありません",
+                onChange: (nextLoras) => {
+                    this.editingSet.loras = nextLoras;
+                },
+                onNotify: (msg, sev) => this.notify(msg, sev),
+            });
+
+            renderPromptBoxesEditor(editorPane.querySelector("[data-edit-prompts]"), {
+                boxes: this.editingSet.prompt_boxes || [],
+                separator: this.editingSet.separator ?? ", ",
+                showSeparator: true,
+                onChange: ({ boxes, separator }) => {
+                    this.editingSet.prompt_boxes = boxes;
+                    this.editingSet.separator = separator;
+                },
+                onNotify: (msg, sev) => this.notify(msg, sev),
+            });
+
+            editorPane.scrollTop = resetScroll ? 0 : prevEditorScroll;
+            if (listHost.scrollTop !== prevListScroll) listHost.scrollTop = prevListScroll;
+            if (setlistPane.scrollTop !== prevSetlistScroll) setlistPane.scrollTop = prevSetlistScroll;
+            if (layoutEl && prevLayoutScroll > 0) {
+                layoutEl.scrollTop = prevLayoutScroll;
+            }
+            if (!resetScroll || (layoutEl && prevLayoutScroll > 0)) {
+                requestAnimationFrame(() => {
+                    if (!resetScroll) editorPane.scrollTop = prevEditorScroll;
+                    if (layoutEl && prevLayoutScroll > 0) layoutEl.scrollTop = prevLayoutScroll;
+                });
             }
         };
 
-        renderLoraListEditor(mainEl.querySelector("[data-edit-loras]"), {
-            loras: this.editingSet.loras || [],
-            availableLoras: this.options.loras || [],
-            emptyTitle: "このセットにLoRAはまだありません",
-            onChange: (nextLoras) => {
-                this.editingSet.loras = nextLoras;
-            },
-            onNotify: (msg, sev) => this.notify(msg, sev),
-        });
+        const renderSavedList = ({ preserveScroll = true } = {}) => {
+            const prevListScroll = preserveScroll ? listHost.scrollTop : 0;
+            const prevSetlistScroll = preserveScroll ? setlistPane.scrollTop : 0;
+            const prevLayoutScroll = preserveScroll && layoutEl ? layoutEl.scrollTop : 0;
 
-        renderPromptBoxesEditor(mainEl.querySelector("[data-edit-prompts]"), {
-            boxes: this.editingSet.prompt_boxes || [],
-            separator: this.editingSet.separator ?? ", ",
-            showSeparator: true,
-            onChange: ({ boxes, separator }) => {
-                this.editingSet.prompt_boxes = boxes;
-                this.editingSet.separator = separator;
-            },
-            onNotify: (msg, sev) => this.notify(msg, sev),
-        });
-
-        const renderSavedList = () => {
-            const listHost = mainEl.querySelector("[data-saved-list]");
             const q = this.setSearchQuery.trim().toLowerCase();
             const visible = this.sets.filter((s) => !q || (s.name || "").toLowerCase().includes(q));
 
@@ -1693,16 +1811,26 @@ export class AnimaSetStudioModal {
             }
             listHost.innerHTML = "";
             for (const setItem of visible) {
-                const isSelected = this.editingSet?.id === setItem.id;
+                const isSelected = Boolean(this.editingSet?.id) && this.editingSet.id === setItem.id;
                 const loraCount = (setItem.loras || []).filter((l) => l.enabled !== false).length;
-                const cats = (setItem.prompt_boxes || [])
+                const allCats = (setItem.prompt_boxes || [])
                     .map((b) => String(b.label || "").trim())
-                    .filter(Boolean)
-                    .slice(0, 6);
+                    .filter(Boolean);
+                const cats = allCats.slice(0, 6);
+                const extraCatCount = Math.max(0, allCats.length - cats.length);
+                const disabledCommonList = (Array.isArray(setItem.disabled_common_categories) ? setItem.disabled_common_categories : [])
+                    .map((c) => String(c || "").trim())
+                    .filter(Boolean);
+                const disabledCommonBadge = formatDisabledCommonSummary(disabledCommonList);
+                const disabledCommonTitle = disabledCommonList.length
+                    ? `このセットで無効にする共通カテゴリ: ${disabledCommonList.join(", ")}`
+                    : "";
+                const setName = setItem.name || "無題セット";
 
                 const thumbUrl = getSetThumbnailUrl(setItem.thumbnail);
                 const row = document.createElement("div");
                 row.className = `ass-saved-item ${isSelected ? "is-selected" : ""}`;
+                row.dataset.setId = setItem.id || "";
                 row.innerHTML = `
                     <div class="ass-saved-item-main" data-select>
                         <div class="ass-saved-item-row">
@@ -1711,14 +1839,14 @@ export class AnimaSetStudioModal {
                             </div>
                             <div class="ass-saved-item-meta">
                                 <div class="ass-saved-item-title">
-                                    <strong>${escapeHtml(setItem.name)}</strong>
-                                    <span class="ass-badge-group">
-                                        ${setItem.aspect_ratio ? `<span class="ass-badge-ratio">📐 ${escapeHtml(setItem.aspect_ratio)}</span>` : ""}
-                                        ${formatDisabledCommonSummary(setItem.disabled_common_categories) ? `<span class="ass-badge-common-off">${escapeHtml(formatDisabledCommonSummary(setItem.disabled_common_categories))}</span>` : ""}
-                                        <span class="ass-badge-soft">LoRA ${loraCount}</span>
-                                    </span>
+                                    <strong class="ass-saved-item-name" title="${escapeHtml(setName)}">${escapeHtml(setName)}</strong>
                                 </div>
-                                <div class="ass-saved-item-cats">${cats.map((c) => `<span>${escapeHtml(c)}</span>`).join("")}</div>
+                                <div class="ass-badge-group ass-saved-item-badges">
+                                    <span class="ass-badge-soft">LoRA ${loraCount}</span>
+                                    ${setItem.aspect_ratio ? `<span class="ass-badge-ratio">📐 ${escapeHtml(setItem.aspect_ratio)}</span>` : ""}
+                                    ${disabledCommonBadge ? `<span class="ass-badge-common-off" title="${escapeHtml(disabledCommonTitle)}">${escapeHtml(disabledCommonBadge)}</span>` : ""}
+                                </div>
+                                ${cats.length ? `<div class="ass-saved-item-cats">${cats.map((c) => `<span title="${escapeHtml(c)}">${escapeHtml(c)}</span>`).join("")}${extraCatCount > 0 ? `<span class="ass-saved-item-cats-more" title="${escapeHtml(allCats.slice(6).join(", "))}">+${extraCatCount}</span>` : ""}</div>` : ""}
                             </div>
                         </div>
                     </div>
@@ -1730,10 +1858,13 @@ export class AnimaSetStudioModal {
                 `;
 
                 row.querySelector("[data-select]").onclick = () => {
+                    const isDifferentSet = (this.editingSet?.id || "") !== (setItem.id || "");
                     this.lastImportInfo = null;
                     this.lastThumbMeta = null;
                     this.editingSet = deepClone(setItem);
-                    this.render();
+                    // Only toggle selection highlight in place so the set list never loses scroll position
+                    syncSavedListSelection();
+                    renderEditorPane({ resetScroll: isDifferentSet });
                 };
                 row.querySelector("[data-add-to-col]").onclick = () => {
                     this.state.selected_sets.push(makeInstanceFromSet(setItem));
@@ -1745,7 +1876,8 @@ export class AnimaSetStudioModal {
                         const copied = await duplicateSet(setItem.id);
                         this.editingSet = deepClone(copied);
                         await this.refreshSetsList();
-                        this.render();
+                        renderSavedList({ preserveScroll: true });
+                        renderEditorPane({ resetScroll: true });
                         this.notify(`「${copied.name}」を作成しました`, "success");
                     } catch (err) {
                         this.notify(`複製失敗: ${err.message}`, "error");
@@ -1757,7 +1889,12 @@ export class AnimaSetStudioModal {
                         await deleteSet(setItem.id);
                         if (this.editingSet?.id === setItem.id) this.editingSet = null;
                         await this.refreshSetsList();
-                        this.render();
+                        if (!this.editingSet) {
+                            if (this.sets.length) this.editingSet = deepClone(this.sets[0]);
+                            else this.startNewSet(true);
+                        }
+                        renderSavedList({ preserveScroll: true });
+                        renderEditorPane({ resetScroll: true });
                         this.notify(`「${setItem.name}」を削除しました`, "info");
                     } catch (err) {
                         this.notify(`削除失敗: ${err.message}`, "error");
@@ -1765,8 +1902,43 @@ export class AnimaSetStudioModal {
                 };
                 listHost.appendChild(row);
             }
+
+            if (preserveScroll) {
+                listHost.scrollTop = prevListScroll;
+                setlistPane.scrollTop = prevSetlistScroll;
+                if (layoutEl && prevLayoutScroll > 0) {
+                    layoutEl.scrollTop = prevLayoutScroll;
+                }
+            }
         };
 
-        renderSavedList();
+        const searchEl = mainEl.querySelector("[data-set-search]");
+        searchEl.addEventListener("input", () => {
+            this.setSearchQuery = searchEl.value;
+            renderSavedList({ preserveScroll: false });
+        });
+        searchEl.addEventListener("keydown", (e) => e.stopPropagation());
+
+        mainEl.querySelector("[data-new-set]").onclick = () => {
+            this.startNewSet(false);
+            syncSavedListSelection();
+            renderEditorPane({ resetScroll: true });
+        };
+        mainEl.querySelector("[data-new-template-set]").onclick = () => {
+            this.startNewSet(true);
+            syncSavedListSelection();
+            renderEditorPane({ resetScroll: true });
+        };
+        newFromImageBtn.onclick = () => openImagePicker(true);
+
+        this._setsTabCtx = {
+            renderSavedList,
+            syncSavedListSelection,
+            renderEditorPane,
+            syncImportBusyState,
+        };
+
+        renderSavedList({ preserveScroll: false });
+        renderEditorPane({ resetScroll: false });
     }
 }

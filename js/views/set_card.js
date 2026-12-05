@@ -77,7 +77,7 @@ export function createSelectedSetCard(item, options) {
             <button type="button" class="ass-set-card-title-btn" data-toggle-collapse title="クリックで開閉">
                 <span class="ass-caret">${collapsed ? "▸" : "▾"}</span>
                 ${thumbUrl ? `<img class="ass-set-mini-thumb" src="${escapeHtml(thumbUrl)}" alt="" loading="lazy" />` : ""}
-                <span class="ass-set-card-name">${escapeHtml(item.name || "無題セット")}</span>
+                <span class="ass-set-card-name" title="${escapeHtml(item.name || "無題セット")}">${escapeHtml(item.name || "無題セット")}</span>
                 <span class="ass-badge-soft">LoRA ${activeLoraCount}</span>
                 <span class="ass-badge-ratio" data-ratio-badge>${escapeHtml(ratioBadgeText)}</span>
                 <span class="ass-badge-common-off" data-common-off-badge ${initialDisabledCommonBadge ? "" : "hidden"} title="このセットでのみ無効化する共通プロンプトのカテゴリ">${escapeHtml(initialDisabledCommonBadge)}</span>
