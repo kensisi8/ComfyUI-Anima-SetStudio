@@ -101,3 +101,8 @@
 - [x] **Task 16: 生成画像への ComfyUI UI `workflow` メタデータ埋め込み＆Colab 起動高速化 (`backend/composer.py`, `../ComfyUI_Anima_Colab.ipynb`)**
   - `build_single_workflow_ui_graph` を追加し、`extra_pnginfo["workflow"]` に完全な ComfyUI ワークフロー JSON（`AnimaMultiLoraLoader` の `widgets_values` / `widgets_values_named`、`AnimaPromptPlusClipEncode` のカテゴリ枠等）を埋め込むよう修正。
   - Colab ノートブックの FUSE キャッシュ完全無効化を 15 秒 TTL キャッシュへ変更、`ComfyUI` の `--depth 1` 軽量クローン、依存パッケージの一括インストール（`uv` 優先＋スタンプで再実行スキップ）、旧プロセス自動整理＆経過時間ログを追加。
+
+- [x] **Task 17: セット管理タブの選択時スクロール位置保持＆セット一覧・並び替えモーダルの表記崩れ修正 (`js/views/studio_modal.js`, `js/views/set_card.js`, `js/styles.js`)**
+  - セット管理タブを左ペイン（一覧）と右ペイン（エディタ）の部分更新構成へ刷新し、セット選択時は選択状態のクラス切替と右ペインのみ再描画することで、セット一覧のスクロール位置が先頭に戻らないよう修正（検索・新規作成バーを左ペイン上部へ固定し一覧部のみ独立スクロール化）。
+  - `.ass-submodal-overlay`（並び替えモーダル・セット呼出モーダル）に `--ass-*` CSS変数を共通定義して枠線・背景・バッジ・ボタンのスタイル欠落を修正。
+  - セット管理一覧・セット呼出カード・並び替え行で、セット名と各種バッジ（LoRA数・アスペクト比・共通カテゴリ無効化）を専用行に分離し、折り返し・省略・ツールチップと `flex: none` により情報渋滞・縦1文字崩れ・はみ出しを解消。
